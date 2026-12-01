@@ -282,7 +282,7 @@
     var pvs = (S.previews[p.id] || []).map(function (pv) {
       return '<div class="ed-img ed-img-up">' +
         (pv.vid ? '<video src="' + esc(pv.url) + '" muted></video>' : '<img src="' + esc(pv.url) + '" alt="">') +
-        '<div class="ed-up-ov"><span class="ed-spin"></span>Subiendo…</div></div>';
+        '<div class="ed-up-ov" data-pv="' + esc(pv.id) + '"><span class="ed-spin"></span><span class="ed-up-pct">' + (pv.pct || 0) + '%</span></div></div>';
     }).join('');
     var grid = thumbs + pvs;
     if (!grid) grid = '<div class="ed-img-empty">Sin fotos ni videos todavía.</div>';
@@ -453,26 +453,56 @@
       if (list[i].id === prevId) { if (list[i].url) { try { URL.revokeObjectURL(list[i].url); } catch (e) {} } list.splice(i, 1); break; }
     }
   }
+  function withTimeout(promise, ms, fallback) {
+    return new Promise(function (resolve) {
+      var done = false;
+      var t = setTimeout(function () { if (!done) { done = true; resolve(fallback); } }, ms);
+      promise.then(function (v) { if (!done) { done = true; clearTimeout(t); resolve(v); } },
+                   function () { if (!done) { done = true; clearTimeout(t); resolve(fallback); } });
+    });
+  }
+  function setPct(prev, pct) {
+    prev.pct = pct;
+    var el = root && root.querySelector('[data-pv="' + prev.id + '"] .ed-up-pct');
+    if (el) el.textContent = pct + '%';
+  }
+  function failUpload(productId, prev, err) {
+    removePreview(productId, prev.id);
+    S.uploading = Math.max(0, S.uploading - 1); draw();
+    var code = errText(err);
+    var hint = code === 'storage/canceled' ? 'La subida tardó demasiado: puede ser el bucket de Storage o tu conexión. Si el % se quedó en 0, Storage no está recibiendo el archivo.'
+      : code === 'storage/unauthorized' ? 'Permiso denegado: publica las reglas de Storage (backend/storage.rules).'
+      : (code === 'storage/unknown' || /bucket|not.*found|404/i.test(code)) ? 'Parece que Storage no está bien activado para el proyecto, o el bucket no coincide.'
+      : 'Revisa que Storage esté activo, sus reglas publicadas y tu conexión.';
+    toast('⚠️ No se pudo subir (' + code + '). ' + hint);
+  }
   function uploadOne(file, productId, prev) {
     var isVid = prev.vid;
-    var prep = isVid ? Promise.resolve(file) : resizeImage(file, 1400, 0.85);
+    var prep = isVid ? Promise.resolve(file) : withTimeout(resizeImage(file, 1400, 0.85), 20000, file);
     prep.then(function (blob) {
       var ext = isVid ? (String(file.name).match(/\.[a-z0-9]+$/i) || ['.mp4'])[0] : '.jpg';
       var ctype = isVid ? (file.type || 'video/mp4') : 'image/jpeg';
       var base = String(file.name || 'media').replace(/\.[^.]+$/, '').replace(/[^\w\-]/g, '_').slice(0, 40) || 'media';
       var path = 'products/' + productId + '/' + Date.now() + '-' + Math.floor(Math.random() * 1e4) + '-' + base + ext;
-      return storage.ref().child(path).put(blob, { contentType: ctype }).then(function (snap) { return snap.ref.getDownloadURL(); });
-    }).then(function (url) {
-      var p = findProd(productId); if (p) { if (!p.imgs) p.imgs = []; p.imgs.push(url); }
-      removePreview(productId, prev.id);
-      S.uploading = Math.max(0, S.uploading - 1);
-      setDirty('catalog'); S.flashId = productId; draw();
-      if (S.uploading === 0) toast('✅ Foto(s) lista(s). Toca “Guardar y publicar” para que la tienda las muestre.');
-    }).catch(function (e) {
-      removePreview(productId, prev.id);
-      S.uploading = Math.max(0, S.uploading - 1); draw();
-      toast('⚠️ No se pudo subir: ' + errText(e) + '. Revisa que Storage esté activo y con sus reglas publicadas.');
-    });
+      var task;
+      try { task = storage.ref().child(path).put(blob, { contentType: ctype }); }
+      catch (e) { return failUpload(productId, prev, e); }
+      var wd = setTimeout(function () { try { task.cancel(); } catch (e) {} }, isVid ? 180000 : 60000);
+      task.on('state_changed',
+        function (snap) { setPct(prev, snap.totalBytes ? Math.round(snap.bytesTransferred / snap.totalBytes * 100) : 0); },
+        function (err) { clearTimeout(wd); failUpload(productId, prev, err); },
+        function () {
+          clearTimeout(wd);
+          task.snapshot.ref.getDownloadURL().then(function (url) {
+            var p = findProd(productId); if (p) { if (!p.imgs) p.imgs = []; p.imgs.push(url); }
+            removePreview(productId, prev.id);
+            S.uploading = Math.max(0, S.uploading - 1);
+            setDirty('catalog'); S.flashId = productId; draw();
+            if (S.uploading === 0) toast('✅ Foto(s) lista(s). Toca “Guardar y publicar” para que la tienda las muestre.');
+          }).catch(function (e) { failUpload(productId, prev, e); });
+        }
+      );
+    }).catch(function (e) { failUpload(productId, prev, e); });
   }
   function uploadFiles(productId, files) {
     initFb();
@@ -499,16 +529,22 @@
     if (!storage) { toast('⚠️ Para subir fotos: activa Storage en Firebase y publica sus reglas.'); return; }
     try { c._pvurl = URL.createObjectURL(file); } catch (e) {}
     S.uploading++; draw();
-    resizeImage(file, 800, 0.85).then(function (blob) {
+    withTimeout(resizeImage(file, 800, 0.85), 20000, file).then(function (blob) {
       var path = 'products/cat/' + cid + '/' + Date.now() + '.jpg';
-      return storage.ref().child(path).put(blob, { contentType: 'image/jpeg' }).then(function (s) { return s.ref.getDownloadURL(); });
+      var task = storage.ref().child(path).put(blob, { contentType: 'image/jpeg' });
+      var wd = setTimeout(function () { try { task.cancel(); } catch (e) {} }, 60000);
+      return new Promise(function (resolve, reject) {
+        task.on('state_changed', null,
+          function (err) { clearTimeout(wd); reject(err); },
+          function () { clearTimeout(wd); task.snapshot.ref.getDownloadURL().then(resolve, reject); });
+      });
     }).then(function (url) {
       c.img = url; if (c._pvurl) { try { URL.revokeObjectURL(c._pvurl); } catch (e) {} } delete c._pvurl;
       S.uploading = Math.max(0, S.uploading - 1); setDirty('catalog'); S.flashId = cid; draw();
       toast('✅ Foto de categoría lista. Guarda y publica.');
     }).catch(function (e) {
       delete c._pvurl; S.uploading = Math.max(0, S.uploading - 1); draw();
-      toast('⚠️ No se pudo subir: ' + errText(e) + '. Revisa Storage y sus reglas.');
+      toast('⚠️ No se pudo subir (' + errText(e) + '). Revisa que Storage esté activo y con reglas publicadas.');
     });
   }
 

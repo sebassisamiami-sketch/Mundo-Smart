@@ -371,3 +371,5 @@ tr.is-new td{box-shadow:inset 3px 0 0 var(--accent)}
 .ed-catimg-up img{width:56px;height:56px;object-fit:cover}
 .ed-catimg-up .ed-spin{position:absolute;top:50%;left:50%;margin:-10px 0 0 -10px}
 @keyframes edSpin{to{transform:rotate(360deg)}}
+
+.ed-up-ov .ed-up-pct{font-size:12px;font-weight:700}
