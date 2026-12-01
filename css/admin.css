@@ -362,3 +362,12 @@ tr.is-new td{box-shadow:inset 3px 0 0 var(--accent)}
 .badge2fa .tic{width:14px;height:14px}
 .session-tag{display:inline-flex;align-items:center;gap:6px}
 .session-tag .tic{width:14px;height:14px}
+
+/* vista previa mientras sube una foto/video */
+.ed-img-up .ed-up-ov{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  background:rgba(10,14,26,.55);color:#fff;font-size:11px;font-weight:600;backdrop-filter:blur(1px)}
+.ed-spin{width:20px;height:20px;border-radius:50%;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;animation:edSpin .8s linear infinite}
+.ed-catimg-up{position:relative;width:56px;height:56px;border-radius:10px;overflow:hidden;background:var(--bg2)}
+.ed-catimg-up img{width:56px;height:56px;object-fit:cover}
+.ed-catimg-up .ed-spin{position:absolute;top:50%;left:50%;margin:-10px 0 0 -10px}
+@keyframes edSpin{to{transform:rotate(360deg)}}

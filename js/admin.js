@@ -137,13 +137,13 @@
     if (!ordersUnsub) {
       ordersUnsub = db.collection('orders').orderBy('createdAtTs', 'desc').onSnapshot(function (snap) {
         orders = snap.docs.map(function (d) { return Object.assign({ _id: d.id }, d.data()); });
-        renderActive();
-      }, function (e) { el.view.innerHTML = dbError(e); });
+        if (activeTab !== 'editor') renderActive();
+      }, function (e) { if (activeTab !== 'editor') el.view.innerHTML = dbError(e); });
     }
     if (!attemptsUnsub) {
       attemptsUnsub = db.collection('attempts').orderBy('createdAtTs', 'desc').limit(400).onSnapshot(function (snap) {
         attempts = snap.docs.map(function (d) { return Object.assign({ _id: d.id }, d.data()); });
-        renderActive();
+        if (activeTab !== 'editor') renderActive();
       }, function () {});
     }
   }

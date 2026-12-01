@@ -29,6 +29,8 @@
     dirty: { catalog: false, config: false, legal: false },
     openId: null,
     flashId: null,
+    uploading: 0,
+    previews: {},
   };
   var root = null;
 
@@ -277,16 +279,21 @@
           '<button class="ic ic-danger" data-act="img-del" data-id="' + esc(p.id) + '" data-i="' + i + '" title="Quitar">' + icon('x') + '</button>' +
         '</div></div>';
     }).join('');
-    if (!imgs.length) thumbs = '<div class="ed-img-empty">Sin fotos ni videos todavía.</div>';
+    var pvs = (S.previews[p.id] || []).map(function (pv) {
+      return '<div class="ed-img ed-img-up">' +
+        (pv.vid ? '<video src="' + esc(pv.url) + '" muted></video>' : '<img src="' + esc(pv.url) + '" alt="">') +
+        '<div class="ed-up-ov"><span class="ed-spin"></span>Subiendo…</div></div>';
+    }).join('');
+    var grid = thumbs + pvs;
+    if (!grid) grid = '<div class="ed-img-empty">Sin fotos ni videos todavía.</div>';
     return '<div class="ed-images"><span class="ed-f-label">Fotos y videos <small>(la primera es la principal · usa las flechas o la estrella para ordenar)</small></span>' +
-      '<div class="ed-img-grid">' + thumbs + '</div>' +
+      '<div class="ed-img-grid">' + grid + '</div>' +
       '<div class="ed-img-add">' +
         '<label class="btn btn-sm">' + icon('camera') + 'Subir foto(s)<input type="file" accept="image/*" multiple data-act="img-upload" data-id="' + esc(p.id) + '" hidden></label>' +
         '<label class="btn btn-sm">' + icon('video') + 'Subir video<input type="file" accept="video/*" data-act="img-upload" data-id="' + esc(p.id) + '" hidden></label>' +
         '<input type="url" class="ed-url" data-id="' + esc(p.id) + '" placeholder="…o pega el enlace de una imagen/video (https://…)">' +
         '<button class="btn btn-sm" data-act="img-url" data-id="' + esc(p.id) + '">' + icon('link') + 'Enlace</button>' +
-      '</div>' +
-      '<div class="ed-up-status" data-up="' + esc(p.id) + '"></div></div>';
+      '</div></div>';
   }
 
   function findProd(id) { return S.cat.products.filter(function (p) { return p.id === id; })[0]; }
@@ -299,7 +306,8 @@
         return '<option value="' + esc(k) + '"' + (k === (c.icon || '') ? ' selected' : '') + '>' + (k || '(sin ícono)') + '</option>';
       }).join('');
       var used = S.cat.products.filter(function (p) { return p.cat === c.id; }).length;
-      var photo = '<div class="ed-catimg">' + (c.img ? edThumb(c.img) : '<span class="ph">' + icon('image') + '</span>') +
+      var photoInner = c._pvurl ? '<div class="ed-catimg-up"><img src="' + esc(c._pvurl) + '" alt=""><span class="ed-spin"></span></div>' : (c.img ? edThumb(c.img) : '<span class="ph">' + icon('image') + '</span>');
+      var photo = '<div class="ed-catimg">' + photoInner +
         '<label class="btn btn-sm">' + icon('camera') + 'Subir<input type="file" accept="image/*" data-act="catimg-upload" data-cid="' + esc(c.id) + '" hidden></label>' +
         (c.img ? '<button class="ic ic-danger" data-act="catimg-del" data-cid="' + esc(c.id) + '" title="Quitar">' + icon('x') + '</button>' : '') +
         '</div>';
@@ -384,6 +392,8 @@
     });
   }
   function saveCatalog() {
+    if (S.uploading > 0) { toast('Espera a que terminen de subir las fotos antes de guardar…'); return; }
+    S.cat.categories.forEach(function (c) { if (c._pvurl) delete c._pvurl; });
     normalizeCatalog();
     var btns = root.querySelectorAll('[data-act="catalog-save"]');
     Array.prototype.forEach.call(btns, function (b) { b.disabled = true; b.textContent = 'Guardando…'; });
@@ -436,50 +446,70 @@
       img.src = url;
     });
   }
+  function errText(e) { return (e && (e.code || e.message)) ? (e.code || e.message) : String(e); }
+  function removePreview(productId, prevId) {
+    var list = S.previews[productId]; if (!list) return;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].id === prevId) { if (list[i].url) { try { URL.revokeObjectURL(list[i].url); } catch (e) {} } list.splice(i, 1); break; }
+    }
+  }
+  function uploadOne(file, productId, prev) {
+    var isVid = prev.vid;
+    var prep = isVid ? Promise.resolve(file) : resizeImage(file, 1400, 0.85);
+    prep.then(function (blob) {
+      var ext = isVid ? (String(file.name).match(/\.[a-z0-9]+$/i) || ['.mp4'])[0] : '.jpg';
+      var ctype = isVid ? (file.type || 'video/mp4') : 'image/jpeg';
+      var base = String(file.name || 'media').replace(/\.[^.]+$/, '').replace(/[^\w\-]/g, '_').slice(0, 40) || 'media';
+      var path = 'products/' + productId + '/' + Date.now() + '-' + Math.floor(Math.random() * 1e4) + '-' + base + ext;
+      return storage.ref().child(path).put(blob, { contentType: ctype }).then(function (snap) { return snap.ref.getDownloadURL(); });
+    }).then(function (url) {
+      var p = findProd(productId); if (p) { if (!p.imgs) p.imgs = []; p.imgs.push(url); }
+      removePreview(productId, prev.id);
+      S.uploading = Math.max(0, S.uploading - 1);
+      setDirty('catalog'); S.flashId = productId; draw();
+      if (S.uploading === 0) toast('✅ Foto(s) lista(s). Toca “Guardar y publicar” para que la tienda las muestre.');
+    }).catch(function (e) {
+      removePreview(productId, prev.id);
+      S.uploading = Math.max(0, S.uploading - 1); draw();
+      toast('⚠️ No se pudo subir: ' + errText(e) + '. Revisa que Storage esté activo y con sus reglas publicadas.');
+    });
+  }
   function uploadFiles(productId, files) {
     initFb();
-    var statusEl = root.querySelector('[data-up="' + productId + '"]');
-    if (!storage) { if (statusEl) statusEl.textContent = '⚠️ Activa Storage en Firebase para subir fotos o videos.'; return; }
     var p = findProd(productId); if (!p) return;
     if (!p.imgs) p.imgs = p.img ? [p.img] : [];
+    if (!storage) { toast('⚠️ Para subir fotos o videos: activa Storage en Firebase (Console → Storage → Comenzar) y publica sus reglas.'); return; }
+    if (!S.previews[productId]) S.previews[productId] = [];
     var arr = Array.prototype.slice.call(files);
-    var done = 0, total = arr.length;
-    if (statusEl) statusEl.textContent = 'Subiendo 0/' + total + '…';
-    arr.reduce(function (chain, file) {
-      return chain.then(function () {
-        var isVid = /^video\//.test(file.type) || isVideo(file.name);
-        var prep = isVid ? Promise.resolve(file) : resizeImage(file, 1400, 0.85);
-        return prep.then(function (blob) {
-          var ext = isVid ? (String(file.name).match(/\.[a-z0-9]+$/i) || ['.mp4'])[0] : '.jpg';
-          var ctype = isVid ? (file.type || 'video/mp4') : 'image/jpeg';
-          var base = String(file.name || 'media').replace(/\.[^.]+$/, '').replace(/[^\w\-]/g, '_').slice(0, 40) || 'media';
-          var path = 'products/' + productId + '/' + Date.now() + '-' + base + ext;
-          var refx = storage.ref().child(path);
-          return refx.put(blob, { contentType: ctype }).then(function (snap) { return snap.ref.getDownloadURL(); })
-            .then(function (url) { p.imgs.push(url); done++; if (statusEl) statusEl.textContent = 'Subiendo ' + done + '/' + total + '…'; });
-        });
-      });
-    }, Promise.resolve()).then(function () {
-      setDirty('catalog'); S.flashId = productId;
-      if (statusEl) statusEl.textContent = '✅ ' + done + ' archivo(s) subido(s). No olvides Guardar y publicar.';
-      draw();
-    }).catch(function (e) {
-      if (statusEl) statusEl.textContent = '⚠️ No se pudo subir: ' + (e && e.message || e);
+    arr.forEach(function (file) {
+      var prev = { id: genId('pv'), url: '', vid: (/^video\//.test(file.type) || isVideo(file.name)) };
+      try { prev.url = URL.createObjectURL(file); } catch (e) {}
+      S.previews[productId].push(prev);
+      S.uploading++;
+      uploadOne(file, productId, prev);
     });
+    S.openId = productId;
+    draw();
   }
 
   function uploadCatImage(cid, file) {
     initFb();
     var c = S.cat.categories.filter(function (x) { return x.id === cid; })[0];
     if (!c) return;
-    if (!storage) { toast('Activa Storage en Firebase para subir fotos.'); return; }
-    toast('Subiendo foto de categoría…');
+    if (!storage) { toast('⚠️ Para subir fotos: activa Storage en Firebase y publica sus reglas.'); return; }
+    try { c._pvurl = URL.createObjectURL(file); } catch (e) {}
+    S.uploading++; draw();
     resizeImage(file, 800, 0.85).then(function (blob) {
       var path = 'products/cat/' + cid + '/' + Date.now() + '.jpg';
       return storage.ref().child(path).put(blob, { contentType: 'image/jpeg' }).then(function (s) { return s.ref.getDownloadURL(); });
     }).then(function (url) {
-      c.img = url; setDirty('catalog'); toast('✅ Foto lista. Guarda y publica.'); draw();
-    }).catch(function (e) { toast('No se pudo subir: ' + (e && e.message || e)); });
+      c.img = url; if (c._pvurl) { try { URL.revokeObjectURL(c._pvurl); } catch (e) {} } delete c._pvurl;
+      S.uploading = Math.max(0, S.uploading - 1); setDirty('catalog'); S.flashId = cid; draw();
+      toast('✅ Foto de categoría lista. Guarda y publica.');
+    }).catch(function (e) {
+      delete c._pvurl; S.uploading = Math.max(0, S.uploading - 1); draw();
+      toast('⚠️ No se pudo subir: ' + errText(e) + '. Revisa Storage y sus reglas.');
+    });
   }
 
   /* ---------- arrastrar para reordenar ---------- */
