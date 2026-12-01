@@ -138,6 +138,8 @@
       freeShippingFrom: c.freeShippingFrom || 0,
       deliveryCO: c.deliveryCO || '',
       deliveryIntl: c.deliveryIntl || '',
+      cloudName: c.cloudName || '',
+      uploadPreset: c.uploadPreset || '',
     };
   }
 
@@ -355,7 +357,14 @@
         f('Entrega internacional', 'deliveryIntl', c.deliveryIntl) +
       '</div>' +
       '<label class="ed-f"><span>Texto de garantía</span><textarea data-conf="warranty" rows="3">' + esc(c.warranty) + '</textarea></label>' +
-      '<p class="ed-tip">Los métodos de pago (Wompi, contra entrega) y las llaves se configuran en <b>js/config.js</b> por seguridad.</p>' +
+      '<div class="ed-cloud"><div class="ed-f-label">Subida de fotos y videos — Cloudinary (gratis, sin tarjeta)' + (hasCloudinary() ? ' <span class="ed-ok">✓ conectado</span>' : '') + '</div>' +
+        '<div class="ed-grid">' +
+          f('Cloud name', 'cloudName', c.cloudName, 'ej: dabc123xy') +
+          f('Upload preset (sin firma)', 'uploadPreset', c.uploadPreset, 'ej: mundo_smart') +
+        '</div>' +
+        '<p class="ed-tip">1) Crea una cuenta gratis en <b>cloudinary.com</b>. 2) En el <b>Dashboard</b> copia tu <b>Cloud name</b>. 3) En <b>Settings → Upload → Add upload preset</b>, pon <b>Signing mode: Unsigned</b> y copia el nombre del preset. Pega los dos aquí y toca <b>Guardar ajustes</b>. No pide tarjeta.</p>' +
+      '</div>' +
+      '<p class="ed-tip">Los métodos de pago (Wompi, contra entrega) se configuran en <b>js/config.js</b> por seguridad.</p>' +
       '</div>';
   }
 
@@ -415,7 +424,9 @@
       storeName: c.storeName, whatsapp: String(c.whatsapp || '').replace(/\D/g, ''),
       currency: 'COP', warranty: c.warranty,
       shippingFlat: c.shippingFlat, freeShippingFrom: c.freeShippingFrom,
-      deliveryCO: c.deliveryCO, deliveryIntl: c.deliveryIntl, updatedAtTs: Date.now(),
+      deliveryCO: c.deliveryCO, deliveryIntl: c.deliveryIntl,
+      cloudName: String(c.cloudName || '').trim(), uploadPreset: String(c.uploadPreset || '').trim(),
+      updatedAtTs: Date.now(),
     }, { merge: true }).then(function () {
       S.confExists = true; S.dirty.config = false; toast('✅ Ajustes guardados.'); draw();
     }).catch(function (e) { toast('No se pudo guardar: ' + (e && e.message || e)); });
@@ -470,45 +481,77 @@
     removePreview(productId, prev.id);
     S.uploading = Math.max(0, S.uploading - 1); draw();
     var code = errText(err);
-    var hint = code === 'storage/canceled' ? 'La subida tardó demasiado: puede ser el bucket de Storage o tu conexión. Si el % se quedó en 0, Storage no está recibiendo el archivo.'
-      : code === 'storage/unauthorized' ? 'Permiso denegado: publica las reglas de Storage (backend/storage.rules).'
-      : (code === 'storage/unknown' || /bucket|not.*found|404/i.test(code)) ? 'Parece que Storage no está bien activado para el proyecto, o el bucket no coincide.'
-      : 'Revisa que Storage esté activo, sus reglas publicadas y tu conexión.';
+    var hint = code === 'sin-destino' ? 'Ve a Ajustes y pega tu Cloud name y Upload preset de Cloudinary (gratis).'
+      : /upload preset|preset/i.test(code) ? 'Revisa que el Upload preset sea el correcto y esté en modo “Unsigned” en Cloudinary.'
+      : /cloudinary|conectar con cloudinary/i.test(code) ? 'Revisa tu Cloud name y tu conexión.'
+      : code === 'storage/canceled' ? 'La subida tardó demasiado: revisa tu conexión.'
+      : code === 'storage/unauthorized' ? 'Permiso denegado por las reglas.'
+      : 'Revisa tus datos de Cloudinary (Cloud name y Upload preset) y tu conexión.';
     toast('⚠️ No se pudo subir (' + code + '). ' + hint);
+  }
+  function hasCloudinary() { return !!(String(S.conf.cloudName || '').trim() && String(S.conf.uploadPreset || '').trim()); }
+  function cloudinaryUpload(blob, filename, onProgress) {
+    var cn = String(S.conf.cloudName || '').trim(), preset = String(S.conf.uploadPreset || '').trim();
+    return new Promise(function (resolve, reject) {
+      var fd = new FormData();
+      fd.append('file', blob, filename || 'media');
+      fd.append('upload_preset', preset);
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', 'https://api.cloudinary.com/v1_1/' + encodeURIComponent(cn) + '/auto/upload');
+      if (xhr.upload) xhr.upload.onprogress = function (e) { if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100)); };
+      xhr.onload = function () {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try { var r = JSON.parse(xhr.responseText); resolve(r.secure_url || r.url); }
+          catch (e) { reject({ message: 'Respuesta inválida de Cloudinary' }); }
+        } else {
+          var msg = 'Cloudinary ' + xhr.status;
+          try { var er = JSON.parse(xhr.responseText); if (er && er.error && er.error.message) msg = er.error.message; } catch (e) {}
+          reject({ message: msg });
+        }
+      };
+      xhr.onerror = function () { reject({ message: 'No se pudo conectar con Cloudinary' }); };
+      xhr.send(fd);
+    });
+  }
+  function firebasePut(blob, ctype, path, onProgress, timeoutMs) {
+    return new Promise(function (resolve, reject) {
+      var task;
+      try { task = storage.ref().child(path).put(blob, { contentType: ctype }); }
+      catch (e) { return reject(e); }
+      var wd = setTimeout(function () { try { task.cancel(); } catch (e) {} }, timeoutMs || 60000);
+      task.on('state_changed',
+        function (snap) { if (onProgress) onProgress(snap.totalBytes ? Math.round(snap.bytesTransferred / snap.totalBytes * 100) : 0); },
+        function (err) { clearTimeout(wd); reject(err); },
+        function () { clearTimeout(wd); task.snapshot.ref.getDownloadURL().then(resolve, reject); });
+    });
   }
   function uploadOne(file, productId, prev) {
     var isVid = prev.vid;
     var prep = isVid ? Promise.resolve(file) : withTimeout(resizeImage(file, 1400, 0.85), 20000, file);
     prep.then(function (blob) {
-      var ext = isVid ? (String(file.name).match(/\.[a-z0-9]+$/i) || ['.mp4'])[0] : '.jpg';
-      var ctype = isVid ? (file.type || 'video/mp4') : 'image/jpeg';
-      var base = String(file.name || 'media').replace(/\.[^.]+$/, '').replace(/[^\w\-]/g, '_').slice(0, 40) || 'media';
-      var path = 'products/' + productId + '/' + Date.now() + '-' + Math.floor(Math.random() * 1e4) + '-' + base + ext;
-      var task;
-      try { task = storage.ref().child(path).put(blob, { contentType: ctype }); }
-      catch (e) { return failUpload(productId, prev, e); }
-      var wd = setTimeout(function () { try { task.cancel(); } catch (e) {} }, isVid ? 180000 : 60000);
-      task.on('state_changed',
-        function (snap) { setPct(prev, snap.totalBytes ? Math.round(snap.bytesTransferred / snap.totalBytes * 100) : 0); },
-        function (err) { clearTimeout(wd); failUpload(productId, prev, err); },
-        function () {
-          clearTimeout(wd);
-          task.snapshot.ref.getDownloadURL().then(function (url) {
-            var p = findProd(productId); if (p) { if (!p.imgs) p.imgs = []; p.imgs.push(url); }
-            removePreview(productId, prev.id);
-            S.uploading = Math.max(0, S.uploading - 1);
-            setDirty('catalog'); S.flashId = productId; draw();
-            if (S.uploading === 0) toast('✅ Foto(s) lista(s). Toca “Guardar y publicar” para que la tienda las muestre.');
-          }).catch(function (e) { failUpload(productId, prev, e); });
-        }
-      );
+      var fname = String(file.name || 'media');
+      if (hasCloudinary()) return cloudinaryUpload(blob, fname, function (p) { setPct(prev, p); });
+      if (storage) {
+        var ext = isVid ? (fname.match(/\.[a-z0-9]+$/i) || ['.mp4'])[0] : '.jpg';
+        var ctype = isVid ? (file.type || 'video/mp4') : 'image/jpeg';
+        var base = fname.replace(/\.[^.]+$/, '').replace(/[^\w\-]/g, '_').slice(0, 40) || 'media';
+        var path = 'products/' + productId + '/' + Date.now() + '-' + Math.floor(Math.random() * 1e4) + '-' + base + ext;
+        return firebasePut(blob, ctype, path, function (p) { setPct(prev, p); }, isVid ? 180000 : 60000);
+      }
+      return Promise.reject({ code: 'sin-destino' });
+    }).then(function (url) {
+      var p = findProd(productId); if (p) { if (!p.imgs) p.imgs = []; p.imgs.push(url); }
+      removePreview(productId, prev.id);
+      S.uploading = Math.max(0, S.uploading - 1);
+      setDirty('catalog'); S.flashId = productId; draw();
+      if (S.uploading === 0) toast('✅ Foto(s) lista(s). Toca “Guardar y publicar” para que la tienda las muestre.');
     }).catch(function (e) { failUpload(productId, prev, e); });
   }
   function uploadFiles(productId, files) {
     initFb();
     var p = findProd(productId); if (!p) return;
     if (!p.imgs) p.imgs = p.img ? [p.img] : [];
-    if (!storage) { toast('⚠️ Para subir fotos o videos: activa Storage en Firebase (Console → Storage → Comenzar) y publica sus reglas.'); return; }
+    if (!hasCloudinary() && !storage) { toast('⚠️ Para subir fotos o videos: ve a Ajustes y pega tu Cloud name y Upload preset de Cloudinary (gratis, sin tarjeta).'); return; }
     if (!S.previews[productId]) S.previews[productId] = [];
     var arr = Array.prototype.slice.call(files);
     arr.forEach(function (file) {
@@ -526,18 +569,12 @@
     initFb();
     var c = S.cat.categories.filter(function (x) { return x.id === cid; })[0];
     if (!c) return;
-    if (!storage) { toast('⚠️ Para subir fotos: activa Storage en Firebase y publica sus reglas.'); return; }
+    if (!hasCloudinary() && !storage) { toast('⚠️ Para subir fotos: configura Cloudinary en Ajustes (gratis, sin tarjeta).'); return; }
     try { c._pvurl = URL.createObjectURL(file); } catch (e) {}
     S.uploading++; draw();
     withTimeout(resizeImage(file, 800, 0.85), 20000, file).then(function (blob) {
-      var path = 'products/cat/' + cid + '/' + Date.now() + '.jpg';
-      var task = storage.ref().child(path).put(blob, { contentType: 'image/jpeg' });
-      var wd = setTimeout(function () { try { task.cancel(); } catch (e) {} }, 60000);
-      return new Promise(function (resolve, reject) {
-        task.on('state_changed', null,
-          function (err) { clearTimeout(wd); reject(err); },
-          function () { clearTimeout(wd); task.snapshot.ref.getDownloadURL().then(resolve, reject); });
-      });
+      if (hasCloudinary()) return cloudinaryUpload(blob, 'cat-' + cid, null);
+      return firebasePut(blob, 'image/jpeg', 'products/cat/' + cid + '/' + Date.now() + '.jpg', null, 60000);
     }).then(function (url) {
       c.img = url; if (c._pvurl) { try { URL.revokeObjectURL(c._pvurl); } catch (e) {} } delete c._pvurl;
       S.uploading = Math.max(0, S.uploading - 1); setDirty('catalog'); S.flashId = cid; draw();

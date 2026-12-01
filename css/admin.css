@@ -373,3 +373,7 @@ tr.is-new td{box-shadow:inset 3px 0 0 var(--accent)}
 @keyframes edSpin{to{transform:rotate(360deg)}}
 
 .ed-up-ov .ed-up-pct{font-size:12px;font-weight:700}
+
+/* Ajustes: bloque de Cloudinary */
+.ed-cloud{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+.ed-ok{color:var(--ok);font-size:11px;font-weight:700;margin-left:6px}
