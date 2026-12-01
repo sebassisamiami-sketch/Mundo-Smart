@@ -493,3 +493,7 @@ select option { background: #18181b; color: #fff; }
 
 /* ---------- Foto de categoría (opcional) ---------- */
 .cat .cat-img { width: 46px; height: 46px; object-fit: cover; border-radius: 12px; display: block; }
+
+/* Formulario de compra en celular: aire para centrar el campo activo sobre el teclado */
+.d-items.form { padding-bottom: 28px; scroll-padding-bottom: 24px; }
+.d-items.form input, .d-items.form select, .d-items.form textarea { scroll-margin: 90px 0; }

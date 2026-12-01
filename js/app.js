@@ -361,12 +361,39 @@
     drawer.setAttribute('aria-hidden', 'false');
     drawer.classList.add('on');
     showOverlay();
+    fitDrawer();
   }
   function closeDrawer() {
     drawer.classList.remove('on');
     drawer.setAttribute('aria-hidden', 'true');
     hideOverlay();
+    resetDrawerSize();
   }
+
+  // En celular, ajusta el drawer al área visible cuando el teclado se abre,
+  // y centra el campo que se está llenando para que el teclado no lo tape.
+  var vv = window.visualViewport;
+  function fitDrawer() {
+    if (!drawer.classList.contains('on') || !vv) return;
+    drawer.style.top = (vv.offsetTop || 0) + 'px';
+    drawer.style.bottom = 'auto';
+    drawer.style.height = vv.height + 'px';
+  }
+  function resetDrawerSize() {
+    drawer.style.top = ''; drawer.style.bottom = ''; drawer.style.height = '';
+  }
+  if (vv) {
+    vv.addEventListener('resize', fitDrawer);
+    vv.addEventListener('scroll', fitDrawer);
+  }
+  drawer.addEventListener('focusin', function (e) {
+    var t = e.target;
+    if (!t || (t.tagName !== 'INPUT' && t.tagName !== 'SELECT' && t.tagName !== 'TEXTAREA')) return;
+    setTimeout(function () {
+      try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+      catch (err) { try { t.scrollIntoView(); } catch (e2) {} }
+    }, 320);
+  });
   $('#cartOpen').addEventListener('click', openDrawer);
   $('#drawerClose').addEventListener('click', closeDrawer);
   $('#doneClose').addEventListener('click', closeDrawer);
