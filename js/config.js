@@ -9,6 +9,11 @@ window.CONFIG = {
 
   currency: 'COP',
 
+  // Subida de fotos y videos desde el panel (Cloudinary, gratis). Son datos PÚBLICOS y seguros.
+  // Puedes cambiarlos también desde el panel en Tienda → Ajustes.
+  cloudName: 'coqocdcl',
+  uploadPreset: 'mundo_smart',
+
   // Garantía que se muestra en la vista completa del producto. Ajústala a lo que ofreces.
   warranty: 'Garantía de 30 días por defectos de fábrica. Si tu producto llega dañado o con fallas, lo cambiamos sin costo.',
 

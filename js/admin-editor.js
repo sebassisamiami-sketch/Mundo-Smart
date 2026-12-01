@@ -489,9 +489,16 @@
       : 'Revisa tus datos de Cloudinary (Cloud name y Upload preset) y tu conexión.';
     toast('⚠️ No se pudo subir (' + code + '). ' + hint);
   }
-  function hasCloudinary() { return !!(String(S.conf.cloudName || '').trim() && String(S.conf.uploadPreset || '').trim()); }
+  function cloudCfg() {
+    var cfg = window.CONFIG || {};
+    return {
+      cn: String(S.conf.cloudName || cfg.cloudName || '').trim(),
+      pr: String(S.conf.uploadPreset || cfg.uploadPreset || '').trim(),
+    };
+  }
+  function hasCloudinary() { var x = cloudCfg(); return !!(x.cn && x.pr); }
   function cloudinaryUpload(blob, filename, onProgress) {
-    var cn = String(S.conf.cloudName || '').trim(), preset = String(S.conf.uploadPreset || '').trim();
+    var x = cloudCfg(); var cn = x.cn, preset = x.pr;
     return new Promise(function (resolve, reject) {
       var fd = new FormData();
       fd.append('file', blob, filename || 'media');
